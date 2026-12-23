@@ -8,20 +8,44 @@ import { DataDictionaryPanel } from "@/features/data-dictionary/components/data-
 import type { DictionaryIndustry, DictionaryLibrary } from "@/features/data-dictionary/model";
 import {
   dataDictionaryCatalogQueryKey,
-  technologyProductMappingQueryKey,
-  useTechnologyProductDomainMapping,
-  useTechnologyProductIndustryMapping,
-  useTechnologyProductMappingPreview,
-  useZoftwarehubParentIndustries,
-  useZoftwarehubSubCategories,
+  masterInventoryMappingQueryKey,
+  useMasterInventoryClassifications,
+  useMasterInventoryDomainMapping,
+  useMasterInventoryIndustryMapping,
+  useMasterInventoryMappingPreview,
 } from "@/features/data-dictionary/queries";
 import {
-  updateTechnologyProductDomainMapping,
-  updateTechnologyProductIndustryMapping,
+  updateMasterInventoryDomainMapping,
+  updateMasterInventoryIndustryMapping,
 } from "@/features/data-dictionary/api";
 import { getErrorMessage } from "@/features/data-dictionary/utils/error";
 
-export function TechnologyProductMappingCard({
+type ScopedSelection = {
+  ids: string[];
+  scopeId: string;
+};
+
+function haveSameNames(left: string[], right: string[]) {
+  const normalize = (names: string[]) =>
+    Array.from(new Set(names.map((name) => name.trim().toLowerCase()).filter(Boolean))).sort();
+
+  const leftNames = normalize(left);
+  const rightNames = normalize(right);
+
+  return (
+    leftNames.length === rightNames.length && leftNames.every((name) => rightNames.includes(name))
+  );
+}
+
+/**
+ * Technology Product Mapping panel for the Master Inventory catalogue.
+ *
+ * It resolves against the Master Inventory industry / sub-category name
+ * mapping: Step 1 picks the Master Inventory industry, Step 2 maps the Cost
+ * Optimizer domain to sub-categories, and the Product impact panel previews the
+ * matching canonical child products before a mapping is saved.
+ */
+export function MasterInventoryMappingCard({
   enabled,
   industries,
   libraries,
@@ -33,9 +57,7 @@ export function TechnologyProductMappingCard({
   const queryClient = useQueryClient();
   const [selectedIndustryId, setSelectedIndustryId] = useState("");
   const [selectedDomainId, setSelectedDomainId] = useState("");
-  const [parentIndustrySelection, setParentIndustrySelection] = useState<ScopedSelection | null>(
-    null,
-  );
+  const [industrySelection, setIndustrySelection] = useState<ScopedSelection | null>(null);
   const [subCategorySelection, setSubCategorySelection] = useState<ScopedSelection | null>(null);
   const [subCategorySearch, setSubCategorySearch] = useState("");
   const [areSelectedSubCategoriesExpanded, setAreSelectedSubCategoriesExpanded] = useState(false);
@@ -67,94 +89,64 @@ export function TechnologyProductMappingCard({
   const activeDomainId = mappedDomains.some((domain) => domain.domainId === selectedDomainId)
     ? selectedDomainId
     : (mappedDomains[0]?.domainId ?? "");
+
   const {
-    data: availableParentIndustries,
-    error: parentIndustriesError,
-    isLoading: isParentIndustriesLoading,
-  } = useZoftwarehubParentIndustries({ enabled });
-  const {
-    data: availableSubCategories,
-    error: subCategoriesError,
-    isLoading: isSubCategoriesLoading,
-  } = useZoftwarehubSubCategories({ enabled });
+    data: classifications,
+    error: classificationsError,
+    isLoading: isClassificationsLoading,
+  } = useMasterInventoryClassifications({ enabled });
   const {
     data: industryMapping,
     error: industryMappingError,
     isLoading: isIndustryMappingLoading,
-  } = useTechnologyProductIndustryMapping({
-    enabled,
-    industryId: activeIndustryId,
-  });
+  } = useMasterInventoryIndustryMapping({ enabled, industryId: activeIndustryId });
   const {
     data: domainMapping,
     error: domainMappingError,
     isLoading: isDomainMappingLoading,
-  } = useTechnologyProductDomainMapping({
-    domainId: activeDomainId,
-    enabled,
-  });
+  } = useMasterInventoryDomainMapping({ domainId: activeDomainId, enabled });
   const updateIndustryMappingMutation = useMutation({
-    mutationFn: updateTechnologyProductIndustryMapping,
+    mutationFn: updateMasterInventoryIndustryMapping,
   });
   const updateDomainMappingMutation = useMutation({
-    mutationFn: updateTechnologyProductDomainMapping,
+    mutationFn: updateMasterInventoryDomainMapping,
   });
 
-  const persistedParentIndustryIds =
-    industryMapping?.industryId === activeIndustryId
-      ? industryMapping.parentIndustries.slice(0, 1).map((industry) => industry.id)
-      : [];
-  const parentIndustryIds =
-    parentIndustrySelection?.scopeId === activeIndustryId
-      ? parentIndustrySelection.ids
-      : persistedParentIndustryIds;
-  const persistedSubCategoryIds =
-    domainMapping?.industryDomainId === activeDomainId
-      ? domainMapping.subCategories.map((subCategory) => subCategory.id)
-      : [];
+  const persistedIndustries =
+    industryMapping?.industryId === activeIndustryId ? (industryMapping.industries ?? []) : [];
+  const industryIds =
+    industrySelection?.scopeId === activeIndustryId ? industrySelection.ids : persistedIndustries;
+  const persistedSubCategoryNames =
+    domainMapping?.industryDomainId === activeDomainId ? (domainMapping.subCategories ?? []) : [];
   const subCategoryIds =
     subCategorySelection?.scopeId === activeDomainId
       ? subCategorySelection.ids
-      : persistedSubCategoryIds;
-  const parentIndustryOptions = availableParentIndustries ?? [];
-  const parentIndustryIdsMappedToOtherIndustries = new Set(
-    industries
-      .filter((industry) => industry.id !== activeIndustryId)
-      .flatMap((industry) => industry.zoftwarehubParentIndustryIds ?? []),
+      : persistedSubCategoryNames;
+
+  const industryOptions = useMemo(
+    () => (classifications?.industries ?? []).map((name) => ({ id: name, name })),
+    [classifications?.industries],
   );
-  const availableParentIndustryOptions = parentIndustryOptions.filter(
-    (industry) =>
-      industry.id === parentIndustryIds[0] ||
-      !parentIndustryIdsMappedToOtherIndustries.has(industry.id),
+  const subCategoryOptions = useMemo(
+    () => (classifications?.subCategories ?? []).map((name) => ({ id: name, name })),
+    [classifications?.subCategories],
   );
-  const subCategoryOptions = availableSubCategories ?? [];
-  const selectedParentIndustry = parentIndustryOptions.find(
-    (industry) => industry.id === parentIndustryIds[0],
-  );
-  const normalizedSubCategorySearch = subCategorySearch.trim().toLowerCase();
-  const visibleSubCategories = subCategoryOptions.filter(
-    (subCategory) =>
-      !normalizedSubCategorySearch ||
-      subCategory.name.toLowerCase().includes(normalizedSubCategorySearch),
-  );
-  const selectedSubCategories = subCategoryOptions.filter((subCategory) =>
-    subCategoryIds.includes(subCategory.id),
-  );
-  const hasAdditionalSelectedSubCategories = selectedSubCategories.length > 2;
-  const displayedSelectedSubCategories = selectedSubCategories.slice(0, 2);
-  const isIndustryMappingDirty = !haveSameIds(parentIndustryIds, persistedParentIndustryIds);
-  const isDomainMappingDirty = !haveSameIds(subCategoryIds, persistedSubCategoryIds);
+
+  const isIndustryMappingDirty = !haveSameNames(industryIds, persistedIndustries);
+  const isDomainMappingDirty = !haveSameNames(subCategoryIds, persistedSubCategoryNames);
   const hasUnsavedChanges = isIndustryMappingDirty || isDomainMappingDirty;
+
   const {
     data: productPreview,
     error: productPreviewError,
     isLoading: isProductPreviewLoading,
     refetch: refetchProductPreview,
-  } = useTechnologyProductMappingPreview({
+  } = useMasterInventoryMappingPreview({
     enabled: enabled && Boolean(activeDomainId),
-    parentIndustryId: parentIndustryIds[0] || "",
-    subCategoryIds,
+    industries: industryIds,
+    subCategories: subCategoryIds,
   });
+
   function clearSaveFeedback() {
     setSaveError("");
     setSaveSuccess("");
@@ -170,14 +162,11 @@ export function TechnologyProductMappingCard({
       setAreSelectedSubCategoriesExpanded(false);
     }
 
-    setSubCategorySelection({
-      ids: nextSubCategoryIds,
-      scopeId: activeDomainId,
-    });
+    setSubCategorySelection({ ids: nextSubCategoryIds, scopeId: activeDomainId });
   }
 
   async function saveIndustryMapping() {
-    if (!activeIndustryId || parentIndustryIds.length !== 1) {
+    if (!activeIndustryId || industryIds.length === 0) {
       return;
     }
 
@@ -185,11 +174,11 @@ export function TechnologyProductMappingCard({
       setSaveError("");
       setSaveSuccess("");
       await updateIndustryMappingMutation.mutateAsync({
+        industries: industryIds,
         industryId: activeIndustryId,
-        parentIndustryIds,
       });
       await queryClient.invalidateQueries({
-        queryKey: [...technologyProductMappingQueryKey, "industry", activeIndustryId],
+        queryKey: [...masterInventoryMappingQueryKey, "industry", activeIndustryId],
       });
       await queryClient.invalidateQueries({ queryKey: dataDictionaryCatalogQueryKey });
       setSaveSuccess("Industry mapping saved.");
@@ -200,7 +189,7 @@ export function TechnologyProductMappingCard({
   }
 
   async function saveDomainMapping() {
-    if (!activeDomainId) {
+    if (!activeDomainId || subCategoryIds.length === 0) {
       return false;
     }
 
@@ -209,10 +198,10 @@ export function TechnologyProductMappingCard({
       setSaveSuccess("");
       await updateDomainMappingMutation.mutateAsync({
         domainId: activeDomainId,
-        subCategoryIds,
+        subCategories: subCategoryIds,
       });
       await queryClient.invalidateQueries({
-        queryKey: [...technologyProductMappingQueryKey, "domain", activeDomainId],
+        queryKey: [...masterInventoryMappingQueryKey, "domain", activeDomainId],
       });
       setSaveSuccess("Domain subcategory mapping saved.");
       return true;
@@ -231,21 +220,29 @@ export function TechnologyProductMappingCard({
     }
   }
 
-  const isLoading =
-    isParentIndustriesLoading ||
-    isSubCategoriesLoading ||
-    isIndustryMappingLoading ||
-    isDomainMappingLoading;
-  const loadError =
-    parentIndustriesError || subCategoriesError || industryMappingError || domainMappingError;
+  const normalizedSubCategorySearch = subCategorySearch.trim().toLowerCase();
+  const visibleSubCategories = subCategoryOptions.filter(
+    (subCategory) =>
+      !normalizedSubCategorySearch ||
+      subCategory.name.toLowerCase().includes(normalizedSubCategorySearch),
+  );
+  const selectedSubCategories = subCategoryOptions.filter((subCategory) =>
+    subCategoryIds.includes(subCategory.id),
+  );
+  const hasAdditionalSelectedSubCategories = selectedSubCategories.length > 2;
+  const displayedSelectedSubCategories = selectedSubCategories.slice(0, 2);
+
+  const isLoading = isClassificationsLoading || isIndustryMappingLoading || isDomainMappingLoading;
+  const loadError = classificationsError || industryMappingError || domainMappingError;
+  const isDomainMappingConfigured = subCategoryIds.length > 0;
 
   return (
-    <DataDictionaryPanel title="Technology Product Mapping" className="mt-5">
+    <DataDictionaryPanel title="Master Inventory Mapping" className="mt-5">
       <div className="mt-5 space-y-5">
         <p className="text-sm leading-5 text-[#5F6368]">
-          Map each Cost Optimizer industry to one Zoftwarehub parent industry, then map its domain
-          to one or more Zoftwarehub subcategories. Customer technology-stack requests use both
-          selections to return matching products and their features.
+          Map each Cost Optimizer industry to one or more Master Inventory industries, then map its
+          domain to one or more Master Inventory subcategories. Customer technology-stack requests
+          use both selections to return matching canonical child products.
         </p>
         <div
           className="grid gap-3 rounded-md border border-[#007AFF]/15 bg-[#F7FBFF] p-3 text-sm text-[#1D1D1F] lg:grid-cols-3"
@@ -253,12 +250,14 @@ export function TechnologyProductMappingCard({
         >
           <p>
             <span className="font-semibold">Industry mapping: </span>
-            {selectedParentIndustry?.name || "Needs one parent industry"}
+            {industryIds.length > 0
+              ? `${industryIds.length} ${industryIds.length === 1 ? "industry" : "industries"} selected`
+              : "Needs industries"}
           </p>
           <p>
             <span className="font-semibold">Domain mapping: </span>
             {subCategoryIds.length > 0
-              ? `${subCategoryIds.length} subcategor${subCategoryIds.length === 1 ? "y" : "ies"} selected`
+              ? `${subCategoryIds.length} subcategory${subCategoryIds.length === 1 ? "" : "ies"} selected`
               : "Needs subcategories"}
           </p>
           <p>
@@ -267,14 +266,14 @@ export function TechnologyProductMappingCard({
               className={
                 hasUnsavedChanges
                   ? "text-[#9A6700]"
-                  : parentIndustryIds.length === 1 && subCategoryIds.length > 0
+                  : isDomainMappingConfigured
                     ? "text-[#137333]"
                     : "text-[#5F6368]"
               }
             >
               {hasUnsavedChanges
                 ? "Changes not saved"
-                : parentIndustryIds.length === 1 && subCategoryIds.length > 0
+                : isDomainMappingConfigured
                   ? "Saved"
                   : "Needs mapping"}
             </span>
@@ -303,26 +302,24 @@ export function TechnologyProductMappingCard({
                 <p className="text-xs font-bold tracking-[0.06em] text-[#007AFF] uppercase">
                   Step 1
                 </p>
-                <h3 className="mt-1 text-base font-bold text-[#1D1D1F]">
-                  Choose the parent industry
-                </h3>
+                <h3 className="mt-1 text-base font-bold text-[#1D1D1F]">Choose the industry</h3>
                 <p className="mt-1 text-xs leading-4 text-[#5F6368]">
-                  This single industry applies to every mapped domain below.
+                  These industries apply to every mapped domain below.
                 </p>
               </div>
               <MappingStatusBadge
-                configured={parentIndustryIds.length === 1}
+                configured={industryIds.length > 0}
                 dirty={isIndustryMappingDirty}
               />
             </div>
             <label
               className="block text-xs font-bold tracking-[0.06em] text-[#5F6368] uppercase"
-              htmlFor="technology-product-industry"
+              htmlFor="master-inventory-industry"
             >
               Cost Optimizer industry
             </label>
             <select
-              id="technology-product-industry"
+              id="master-inventory-industry"
               value={activeIndustryId}
               onChange={(event) => {
                 clearSaveFeedback();
@@ -338,32 +335,34 @@ export function TechnologyProductMappingCard({
               ))}
             </select>
             <span
-              id="zoftwarehub-parent-industries-label"
+              id="master-inventory-industries-label"
               className="mt-4 block text-xs font-bold tracking-[0.06em] text-[#5F6368] uppercase"
             >
-              Zoftwarehub parent industry
+              Master Inventory industries
             </span>
-            <ParentIndustrySearchSelect
+            <MasterInventorySearchSelect
               key={activeIndustryId}
-              ariaDescribedBy="zoftwarehub-parent-industries-help"
-              ariaLabelledBy="zoftwarehub-parent-industries-label"
+              ariaDescribedBy="master-inventory-industries-help"
+              ariaLabelledBy="master-inventory-industries-label"
               disabled={!activeIndustryId || isLoading}
-              onChange={(parentIndustryId) => {
+              emptyMessage="No Master Inventory industry matches"
+              onChange={(industryName) => {
                 clearSaveFeedback();
-                setParentIndustrySelection({
-                  ids: parentIndustryId ? [parentIndustryId] : [],
+                setIndustrySelection({
+                  ids: industryName ? [industryName] : [],
                   scopeId: activeIndustryId,
                 });
               }}
-              options={availableParentIndustryOptions}
-              value={parentIndustryIds[0] || ""}
+              options={industryOptions}
+              placeholder="Select an industry"
+              searchLabel="Search Master Inventory industries"
+              value={industryIds[0] || ""}
             />
             <p
-              id="zoftwarehub-parent-industries-help"
+              id="master-inventory-industries-help"
               className="mt-2 text-xs leading-4 text-[#86868B]"
             >
-              Select one Zoftwarehub parent industry for this Cost Optimizer industry. Parent
-              industries already mapped to another Cost Optimizer industry are unavailable.
+              Select one Master Inventory industry for this Cost Optimizer industry.
             </p>
             <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-black/[0.08] pt-4">
               <p className="max-w-44 text-xs leading-4 text-[#5F6368]">
@@ -374,7 +373,7 @@ export function TechnologyProductMappingCard({
                 onClick={() => void saveIndustryMapping()}
                 disabled={
                   !activeIndustryId ||
-                  parentIndustryIds.length !== 1 ||
+                  industryIds.length === 0 ||
                   !isIndustryMappingDirty ||
                   isLoading ||
                   updateIndustryMappingMutation.isPending
@@ -395,7 +394,8 @@ export function TechnologyProductMappingCard({
                   Map domain subcategories
                 </h3>
                 <p className="mt-1 text-xs leading-4 text-[#5F6368]">
-                  Select every Zoftwarehub subcategory that should return products for this domain.
+                  Select every Master Inventory subcategory that should return products for this
+                  domain.
                 </p>
               </div>
               <MappingStatusBadge
@@ -405,12 +405,12 @@ export function TechnologyProductMappingCard({
             </div>
             <label
               className="block text-xs font-bold tracking-[0.06em] text-[#5F6368] uppercase"
-              htmlFor="technology-product-domain"
+              htmlFor="master-inventory-domain"
             >
               Cost Optimizer domain
             </label>
             <select
-              id="technology-product-domain"
+              id="master-inventory-domain"
               value={activeDomainId}
               onChange={(event) => {
                 clearSaveFeedback();
@@ -435,26 +435,24 @@ export function TechnologyProductMappingCard({
             <div className="mt-5 grid gap-4 2xl:grid-cols-[minmax(0,1fr)_minmax(250px,0.72fr)]">
               <fieldset
                 disabled={!activeDomainId || isLoading}
-                aria-describedby="zoftwarehub-sub-categories-help"
+                aria-describedby="master-inventory-sub-categories-help"
               >
                 <div className="mt-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                   <legend className="text-xs font-bold tracking-[0.06em] text-[#5F6368] uppercase">
-                    Zoftwarehub subcategories
+                    Master Inventory subcategories
                   </legend>
                   <p className="text-xs font-medium text-[#5F6368]" aria-live="polite">
                     {subCategoryIds.length} selected · {visibleSubCategories.length} visible
                   </p>
                 </div>
-                <p className="mt-1 text-xs text-[#86868B]">
-                  {subCategoryOptions.length} available for this parent industry
-                </p>
+                <p className="mt-1 text-xs text-[#86868B]">{subCategoryOptions.length} available</p>
                 <div className="relative z-0 mt-2 overflow-visible rounded-md border border-black/[0.14] bg-white">
                   {selectedSubCategories.length > 0 ? (
                     <div className="border-b border-black/[0.08] bg-[#F7FBFF] p-2">
                       <div className="flex items-start gap-1.5">
                         <div
                           className="flex min-w-0 flex-1 flex-wrap content-start gap-1.5"
-                          aria-label="Selected Zoftwarehub subcategories"
+                          aria-label="Selected Master Inventory subcategories"
                         >
                           {displayedSelectedSubCategories.map((subCategory) => (
                             <button
@@ -504,7 +502,7 @@ export function TechnologyProductMappingCard({
                       <div className="flex items-start gap-1.5">
                         <div
                           className="flex min-w-0 flex-1 flex-wrap content-start gap-1.5"
-                          aria-label="Expanded selected Zoftwarehub subcategories"
+                          aria-label="Expanded selected Master Inventory subcategories"
                         >
                           {selectedSubCategories.map((subCategory) => (
                             <button
@@ -544,7 +542,7 @@ export function TechnologyProductMappingCard({
                         onChange={(event) => setSubCategorySearch(event.target.value)}
                         disabled={!activeDomainId || isLoading}
                         placeholder="Search subcategories"
-                        aria-label="Search Zoftwarehub subcategories"
+                        aria-label="Search Master Inventory subcategories"
                         className="h-9 w-full rounded-md border border-transparent bg-[#F8F9FA] pr-3 pl-9 text-sm text-[#171717] placeholder:text-[#86868B] focus:border-[#007AFF] focus:bg-white focus:ring-2 focus:ring-[#007AFF]/20 focus:outline-none disabled:cursor-not-allowed disabled:bg-[#F8F9FA]"
                       />
                     </div>
@@ -590,11 +588,7 @@ export function TechnologyProductMappingCard({
                     Preview
                   </span>
                 </div>
-                {parentIndustryIds.length !== 1 ? (
-                  <p className="mt-1 text-xs leading-4 text-[#5F6368]">
-                    Select one parent industry to preview matching products.
-                  </p>
-                ) : subCategoryIds.length === 0 ? (
+                {subCategoryIds.length === 0 ? (
                   <p className="mt-1 text-xs leading-4 text-[#5F6368]">
                     Select one or more subcategories to preview matching products and features.
                   </p>
@@ -627,8 +621,8 @@ export function TechnologyProductMappingCard({
                     </div>
                     {productPreview.productCount === 0 ? (
                       <p className="mt-3 rounded-md bg-[#FFF7E8] px-2 py-2 text-xs leading-4 text-[#9A6700]">
-                        No active Zoftwarehub products match this draft mapping. Update it before
-                        saving.
+                        No active Master Inventory products match this draft mapping. Update it
+                        before saving.
                       </p>
                     ) : productPreview.sampleProducts.length > 0 ? (
                       <div className="mt-3">
@@ -653,29 +647,32 @@ export function TechnologyProductMappingCard({
                             ).size;
 
                             return (
-                              <div key={product.id}>
-                                <p className="text-xs leading-4 font-semibold text-[#1D1D1F]">
-                                  {product.name}
-                                </p>
-                                <p className="mt-0.5 text-[11px] leading-4 text-[#5F6368]">
-                                  {structuredFeatureCount} structured{" "}
-                                  {structuredFeatureCount === 1 ? "feature" : "features"} +{" "}
-                                  {otherFeatureCount} other{" "}
-                                  {otherFeatureCount === 1 ? "feature" : "features"} ={" "}
-                                  {featureItems.length} unique{" "}
-                                  {featureItems.length === 1 ? "chip" : "chips"}
-                                </p>
-                                {featureItems.length > 0 ? (
-                                  <ExpandableChipPanel
-                                    detailItems={featureItems}
-                                    items={featureItems}
-                                    detailLabel={`Features for ${product.name}`}
-                                  />
-                                ) : (
-                                  <p className="mt-1 text-xs leading-4 text-[#5F6368]">
-                                    No product feature metadata is available for this product.
+                              <div key={product.id} className="flex items-start gap-2">
+                                <ProductLogo logoUrl={product.logoUrl} name={product.name} />
+                                <div className="min-w-0 flex-1">
+                                  <p className="text-xs leading-4 font-semibold text-[#1D1D1F]">
+                                    {product.name}
                                   </p>
-                                )}
+                                  <p className="mt-0.5 text-[11px] leading-4 text-[#5F6368]">
+                                    {structuredFeatureCount} structured{" "}
+                                    {structuredFeatureCount === 1 ? "feature" : "features"} +{" "}
+                                    {otherFeatureCount} other{" "}
+                                    {otherFeatureCount === 1 ? "feature" : "features"} ={" "}
+                                    {featureItems.length} unique{" "}
+                                    {featureItems.length === 1 ? "chip" : "chips"}
+                                  </p>
+                                  {featureItems.length > 0 ? (
+                                    <ExpandableChipPanel
+                                      detailItems={featureItems}
+                                      items={featureItems}
+                                      detailLabel={`Features for ${product.name}`}
+                                    />
+                                  ) : (
+                                    <p className="mt-1 text-xs leading-4 text-[#5F6368]">
+                                      No product feature metadata is available for this product.
+                                    </p>
+                                  )}
+                                </div>
                               </div>
                             );
                           })}
@@ -687,10 +684,10 @@ export function TechnologyProductMappingCard({
               </div>
             </div>
             <p
-              id="zoftwarehub-sub-categories-help"
+              id="master-inventory-sub-categories-help"
               className="mt-2 text-xs leading-4 text-[#86868B]"
             >
-              Select every Zoftwarehub subcategory that applies to this Cost Optimizer domain.
+              Select every Master Inventory subcategory that applies to this Cost Optimizer domain.
             </p>
             <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-black/[0.08] pt-4">
               <p className="max-w-xl text-xs leading-4 text-[#5F6368]">
@@ -717,8 +714,8 @@ export function TechnologyProductMappingCard({
       {isDomainMappingConfirmationOpen ? (
         <DomainMappingSaveConfirmationDialog
           activity={`This maps the selected Cost Optimizer industry and domain to ${
-            selectedParentIndustry?.name || "the selected Zoftwarehub parent industry"
-          } and ${subCategoryIds.length} Zoftwarehub ${
+            industryIds[0] || "the selected Master Inventory industry"
+          } and ${subCategoryIds.length} Master Inventory ${
             subCategoryIds.length === 1 ? "subcategory" : "subcategories"
           } for customer technology-stack product matching.`}
           domainName={
@@ -733,7 +730,7 @@ export function TechnologyProductMappingCard({
           isSaving={updateDomainMappingMutation.isPending}
           onCancel={() => setIsDomainMappingConfirmationOpen(false)}
           onConfirm={() => void confirmDomainMappingSave()}
-          parentIndustryName={selectedParentIndustry?.name || "No parent industry selected"}
+          parentIndustryName={industryIds[0] || "No industry selected"}
           productCount={productPreview?.productCount ?? null}
           productPreviewIsLoading={isProductPreviewLoading}
           productPreviewIsUnavailable={Boolean(productPreviewError)}
@@ -784,8 +781,8 @@ function DomainMappingSaveConfirmationDialog({
 
   return (
     <div
-      aria-describedby="confirm-domain-mapping-save-description"
-      aria-labelledby="confirm-domain-mapping-save-title"
+      aria-describedby="confirm-master-inventory-domain-mapping-save-description"
+      aria-labelledby="confirm-master-inventory-domain-mapping-save-title"
       aria-modal="true"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/25 px-4 backdrop-blur-[2px]"
       role="dialog"
@@ -797,7 +794,7 @@ function DomainMappingSaveConfirmationDialog({
               Confirm activity
             </p>
             <h2
-              id="confirm-domain-mapping-save-title"
+              id="confirm-master-inventory-domain-mapping-save-title"
               className="mt-1 text-lg font-bold text-[#1D1D1F]"
             >
               Save domain mapping?
@@ -844,9 +841,9 @@ function DomainMappingSaveConfirmationDialog({
               className="rounded-md border border-[#007AFF]/20 bg-white p-3"
             >
               <p className="text-xs font-bold tracking-[0.06em] text-[#005CC8] uppercase">
-                To · Zoftwarehub
+                To · Master Inventory
               </p>
-              <p className="mt-3 text-xs text-[#5F6368]">Parent industry</p>
+              <p className="mt-3 text-xs text-[#5F6368]">Industry</p>
               <p className="mt-0.5 text-sm font-semibold text-[#1D1D1F]">{parentIndustryName}</p>
               <p className="mt-3 text-xs text-[#5F6368]">Target subcategories</p>
               <div className="mt-1.5 flex max-h-24 flex-wrap gap-1.5 overflow-y-auto">
@@ -883,17 +880,17 @@ function DomainMappingSaveConfirmationDialog({
           ) : null}
         </div>
         <p className="mt-3 rounded-md bg-[#FFF7E8] px-3 py-2 text-xs leading-4 text-[#9A6700]">
-          Saving replaces the currently saved Zoftwarehub subcategory mapping for this Cost
+          Saving replaces the currently saved Master Inventory subcategory mapping for this Cost
           Optimizer domain.
         </p>
         {productCount === 0 && !productPreviewIsLoading ? (
           <p className="mt-3 rounded-md bg-[#FFF1F0] px-3 py-2 text-xs leading-4 text-[#C5221F]">
-            No active Zoftwarehub products match this draft mapping. Update the mapping before
+            No active Master Inventory products match this draft mapping. Update the mapping before
             saving if matching products are expected.
           </p>
         ) : null}
         <p
-          id="confirm-domain-mapping-save-description"
+          id="confirm-master-inventory-domain-mapping-save-description"
           className="mt-4 text-sm leading-5 text-[#5F6368]"
         >
           {activity}
@@ -933,6 +930,51 @@ type ExpandableChipItem = {
   id: string;
   label: string;
 };
+
+/**
+ * Product logo for the Product impact preview.
+ *
+ * Master Inventory logos live on vendor CDNs, so a plain `<img>` is used rather
+ * than `next/image` to avoid maintaining a remote-host allowlist. Only http(s)
+ * URLs are rendered (the backend already normalizes this), and any load error
+ * falls back to the product's initials.
+ */
+function ProductLogo({ logoUrl, name }: { logoUrl: string; name: string }) {
+  const [hasError, setHasError] = useState(false);
+  const initials =
+    name
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((word) => word.charAt(0).toUpperCase())
+      .join("") || "?";
+  const isRenderable = /^https?:\/\//i.test(logoUrl.trim());
+
+  if (!isRenderable || hasError) {
+    return (
+      <span
+        aria-hidden="true"
+        className="flex size-8 shrink-0 items-center justify-center rounded-md bg-white text-[10px] font-bold text-[#005CC8] ring-1 ring-black/[0.08]"
+      >
+        {initials}
+      </span>
+    );
+  }
+
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={logoUrl.trim()}
+      alt=""
+      loading="lazy"
+      decoding="async"
+      width={32}
+      height={32}
+      onError={() => setHasError(true)}
+      className="size-8 shrink-0 rounded-md bg-white object-contain p-1 ring-1 ring-black/[0.08]"
+    />
+  );
+}
 
 function ExpandableChipPanel({
   detailItems,
@@ -1014,8 +1056,8 @@ function ExpandableChipPanel({
             <button
               type="button"
               onClick={() => setIsExpanded(false)}
-              aria-label={`Hide ${detailLabel.toLowerCase()}`}
               className="inline-flex h-7 shrink-0 items-center rounded-md px-1.5 text-[#005CC8] hover:bg-[#EAF4FF] focus-visible:ring-2 focus-visible:ring-[#007AFF]/30 focus-visible:outline-none"
+              aria-label={`Hide ${detailLabel.toLowerCase()}`}
             >
               <ChevronDown aria-hidden="true" size={16} className="rotate-180" />
             </button>
@@ -1025,11 +1067,6 @@ function ExpandableChipPanel({
     </div>
   );
 }
-
-type ParentIndustryOption = {
-  id: string;
-  name: string;
-};
 
 function MappingStatusBadge({ dirty, configured }: { dirty: boolean; configured: boolean }) {
   const label = dirty ? "Unsaved" : configured ? "Saved" : "Needs setup";
@@ -1046,27 +1083,34 @@ function MappingStatusBadge({ dirty, configured }: { dirty: boolean; configured:
   );
 }
 
-function haveSameIds(left: string[], right: string[]) {
-  return left.length === right.length && left.every((id) => right.includes(id));
-}
+type MasterInventoryOption = {
+  id: string;
+  name: string;
+};
 
-type ParentIndustrySearchSelectProps = {
+type MasterInventorySearchSelectProps = {
   ariaDescribedBy: string;
   ariaLabelledBy: string;
   disabled: boolean;
+  emptyMessage: string;
   onChange: (value: string) => void;
-  options: ParentIndustryOption[];
+  options: MasterInventoryOption[];
+  placeholder: string;
+  searchLabel: string;
   value: string;
 };
 
-function ParentIndustrySearchSelect({
+function MasterInventorySearchSelect({
   ariaDescribedBy,
   ariaLabelledBy,
   disabled,
+  emptyMessage,
   onChange,
   options,
+  placeholder,
+  searchLabel,
   value,
-}: ParentIndustrySearchSelectProps) {
+}: MasterInventorySearchSelectProps) {
   const dropdownId = useId();
   const containerRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -1160,9 +1204,7 @@ function ParentIndustrySearchSelect({
         onKeyDown={handleTriggerKeyDown}
         className="flex h-10 w-full items-center gap-2 rounded-md border border-black/[0.14] bg-white px-3 text-left text-sm text-[#171717] transition hover:border-[#007AFF]/60 focus-visible:border-[#007AFF] focus-visible:ring-2 focus-visible:ring-[#007AFF]/20 focus-visible:outline-none disabled:cursor-not-allowed disabled:bg-[#F8F9FA]"
       >
-        <span className="min-w-0 flex-1 truncate">
-          {selectedOption?.name || "Select a parent industry"}
-        </span>
+        <span className="min-w-0 flex-1 truncate">{selectedOption?.name || placeholder}</span>
         <ChevronDown
           aria-hidden="true"
           size={16}
@@ -1173,7 +1215,7 @@ function ParentIndustrySearchSelect({
         <div
           id={dropdownId}
           role="dialog"
-          aria-label="Search Zoftwarehub parent industries"
+          aria-label={searchLabel}
           className="absolute z-20 mt-1 w-full overflow-hidden rounded-md border border-[#BFD9F6] bg-white p-2 shadow-[0_12px_28px_rgba(15,23,42,0.16)]"
         >
           <div className="relative">
@@ -1188,8 +1230,8 @@ function ParentIndustrySearchSelect({
               value={search}
               onChange={(event) => setSearch(event.target.value)}
               onKeyDown={handleSearchKeyDown}
-              placeholder="Search parent industries"
-              aria-label="Search Zoftwarehub parent industries"
+              placeholder="Search industries"
+              aria-label={searchLabel}
               className="h-9 w-full rounded-md border border-black/[0.14] bg-white pr-9 pl-9 text-sm text-[#171717] placeholder:text-[#86868B] focus:border-[#007AFF] focus:ring-2 focus:ring-[#007AFF]/20 focus:outline-none"
             />
             {search ? (
@@ -1197,7 +1239,7 @@ function ParentIndustrySearchSelect({
                 type="button"
                 onClick={() => setSearch("")}
                 className="absolute top-1/2 right-2 flex size-6 -translate-y-1/2 items-center justify-center rounded text-[#5F6368] hover:bg-[#F1F3F4] focus-visible:ring-2 focus-visible:ring-[#007AFF]/20 focus-visible:outline-none"
-                aria-label="Clear parent industry search"
+                aria-label="Clear industry search"
               >
                 <X aria-hidden="true" size={15} />
               </button>
@@ -1226,7 +1268,7 @@ function ParentIndustrySearchSelect({
               })
             ) : (
               <p className="px-2 py-3 text-sm text-[#5F6368]">
-                No Zoftwarehub parent industry matches “{search.trim()}”.
+                {emptyMessage} “{search.trim()}”.
               </p>
             )}
           </div>
@@ -1235,8 +1277,3 @@ function ParentIndustrySearchSelect({
     </div>
   );
 }
-
-type ScopedSelection = {
-  ids: string[];
-  scopeId: string;
-};

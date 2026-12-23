@@ -7,21 +7,19 @@ import {
   fetchDataDictionaryOptions,
   fetchDataDictionaryPageCatalog,
   fetchDataDictionaryProcessPage,
-  previewTechnologyProductMapping,
-  fetchTechnologyProductDomainMapping,
-  fetchTechnologyProductIndustryMapping,
+  fetchMasterInventoryClassifications,
+  fetchMasterInventoryDomainMapping,
+  fetchMasterInventoryIndustryMapping,
+  previewMasterInventoryMapping,
   fetchMappedTechStackPage,
-  fetchZoftwarehubParentIndustries,
-  fetchZoftwarehubSubCategories,
   type DataDictionaryCatalog,
   type DataDictionaryOptions,
   type DataDictionaryPayload,
   type DataDictionaryProcessPage,
   type DataDictionaryTechStackPage,
-  type TechnologyProductDomainMapping,
-  type TechnologyProductIndustryMapping,
-  type TechnologyProductMappingPreview,
-  type ZoftwarehubTaxonomyOption,
+  type MasterInventoryDomainMapping,
+  type MasterInventoryIndustryMapping,
+  type MasterInventoryMappingPreview,
 } from "@/features/data-dictionary/api";
 import type { DictionaryProcess } from "@/features/data-dictionary/model";
 
@@ -36,11 +34,10 @@ export const dataDictionaryProcessesQueryKey = ["data-dictionary", "processes"] 
 export const dataDictionaryOptionsQueryKey = ["data-dictionary", "options"] as const;
 export const archiveProcessesQueryKey = ["data-dictionary", "archive", "processes"] as const;
 export const techStackQueryKey = ["data-dictionary", "tech-stack"] as const;
-export const technologyProductMappingQueryKey = [
+export const masterInventoryMappingQueryKey = [
   "data-dictionary",
-  "technology-product-mapping",
+  "master-inventory-mapping",
 ] as const;
-export const zoftwarehubTaxonomyQueryKey = ["data-dictionary", "zoftwarehub-taxonomy"] as const;
 
 const dataDictionaryCacheTime = 5 * 60_000;
 const dataDictionaryGcTime = 30 * 60_000;
@@ -51,19 +48,6 @@ export type DataDictionaryOptionsQuery = UseQueryResult<DataDictionaryOptions, E
 export type DataDictionaryProcessPageQuery = UseQueryResult<DataDictionaryProcessPage, Error>;
 export type ArchivedDataDictionaryProcessesQuery = UseQueryResult<DictionaryProcess[], Error>;
 export type DataDictionaryTechStackPageQuery = UseQueryResult<DataDictionaryTechStackPage, Error>;
-export type TechnologyProductIndustryMappingQuery = UseQueryResult<
-  TechnologyProductIndustryMapping,
-  Error
->;
-export type TechnologyProductDomainMappingQuery = UseQueryResult<
-  TechnologyProductDomainMapping,
-  Error
->;
-export type TechnologyProductMappingPreviewQuery = UseQueryResult<
-  TechnologyProductMappingPreview,
-  Error
->;
-export type ZoftwarehubTaxonomyQuery = UseQueryResult<ZoftwarehubTaxonomyOption[], Error>;
 
 export function useDataDictionary(): DataDictionaryQuery {
   return useQuery<DataDictionaryPayload, Error>({
@@ -198,87 +182,96 @@ export function useMappedTechStackPage({
   });
 }
 
-export function useTechnologyProductIndustryMapping({
+export type MasterInventoryIndustryMappingQuery = UseQueryResult<
+  MasterInventoryIndustryMapping,
+  Error
+>;
+
+export type MasterInventoryDomainMappingQuery = UseQueryResult<MasterInventoryDomainMapping, Error>;
+
+export type MasterInventoryMappingPreviewQuery = UseQueryResult<
+  MasterInventoryMappingPreview,
+  Error
+>;
+
+export function useMasterInventoryClassifications({ enabled }: { enabled: boolean }) {
+  return useQuery<{ industries: string[]; subCategories: string[] }, Error>({
+    queryKey: [...masterInventoryMappingQueryKey, "classifications"],
+    queryFn: fetchMasterInventoryClassifications,
+    enabled,
+    staleTime: dataDictionaryCacheTime,
+  });
+}
+
+export function useMasterInventoryIndustryMapping({
   enabled,
   industryId,
 }: {
   enabled: boolean;
   industryId: string;
-}): TechnologyProductIndustryMappingQuery {
-  return useQuery<TechnologyProductIndustryMapping, Error>({
-    queryKey: [...technologyProductMappingQueryKey, "industry", industryId],
-    queryFn: () => fetchTechnologyProductIndustryMapping(industryId),
+}): MasterInventoryIndustryMappingQuery {
+  return useQuery<MasterInventoryIndustryMapping, Error>({
+    queryKey: [...masterInventoryMappingQueryKey, "industry", industryId],
+    queryFn: () => fetchMasterInventoryIndustryMapping(industryId),
     enabled: enabled && Boolean(industryId),
     staleTime: dataDictionaryCacheTime,
   });
 }
 
-export function useTechnologyProductDomainMapping({
+export function useMasterInventoryDomainMapping({
   domainId,
   enabled,
 }: {
   domainId: string;
   enabled: boolean;
-}): TechnologyProductDomainMappingQuery {
-  return useQuery<TechnologyProductDomainMapping, Error>({
-    queryKey: [...technologyProductMappingQueryKey, "domain", domainId],
-    queryFn: () => fetchTechnologyProductDomainMapping(domainId),
+}): MasterInventoryDomainMappingQuery {
+  return useQuery<MasterInventoryDomainMapping, Error>({
+    queryKey: [...masterInventoryMappingQueryKey, "domain", domainId],
+    queryFn: () => fetchMasterInventoryDomainMapping(domainId),
     enabled: enabled && Boolean(domainId),
     staleTime: dataDictionaryCacheTime,
   });
 }
 
-export function useTechnologyProductMappingPreview({
+export function useMasterInventoryMappingPreview({
   enabled,
-  parentIndustryId,
-  subCategoryIds,
+  industries,
+  subCategories,
 }: {
   enabled: boolean;
-  parentIndustryId: string;
-  subCategoryIds: string[];
-}): TechnologyProductMappingPreviewQuery {
-  const normalizedSubCategoryIds = Array.from(new Set(subCategoryIds)).sort();
+  industries: string[];
+  subCategories: string[];
+}): MasterInventoryMappingPreviewQuery {
+  // The industry mapping is advisory and the backend rejects the upstream "Industry"
+  // placeholder, so only real industry names are sent with the preview.
+  const normalizedIndustries = Array.from(
+    new Set(
+      industries
+        .map((name) => name.trim())
+        .filter((name) => name && name.toLowerCase() !== "industry"),
+    ),
+  ).sort();
+  const normalizedSubCategories = Array.from(
+    new Set(subCategories.map((name) => name.trim()).filter(Boolean)),
+  ).sort();
 
-  return useQuery<TechnologyProductMappingPreview, Error>({
+  return useQuery<MasterInventoryMappingPreview, Error>({
     queryKey: [
-      ...technologyProductMappingQueryKey,
+      ...masterInventoryMappingQueryKey,
       "preview",
-      parentIndustryId,
-      normalizedSubCategoryIds,
+      normalizedIndustries,
+      normalizedSubCategories,
     ],
     queryFn: () =>
-      previewTechnologyProductMapping({
-        parentIndustryIds: [parentIndustryId],
-        subCategoryIds: normalizedSubCategoryIds,
+      previewMasterInventoryMapping({
+        industries: normalizedIndustries,
+        subCategories: normalizedSubCategories,
       }),
-    enabled: enabled && Boolean(parentIndustryId) && normalizedSubCategoryIds.length > 0,
+    // Only the sub-category mapping is required. The Master Inventory industry
+    // column is sparse (every child is currently "Industry"), so requiring an
+    // industry selection would block preview entirely.
+    enabled: enabled && normalizedSubCategories.length > 0,
     refetchOnWindowFocus: false,
     staleTime: 30_000,
-  });
-}
-
-export function useZoftwarehubParentIndustries({
-  enabled,
-}: {
-  enabled: boolean;
-}): ZoftwarehubTaxonomyQuery {
-  return useQuery<ZoftwarehubTaxonomyOption[], Error>({
-    queryKey: [...zoftwarehubTaxonomyQueryKey, "parent-industries"],
-    queryFn: fetchZoftwarehubParentIndustries,
-    enabled,
-    staleTime: dataDictionaryCacheTime,
-  });
-}
-
-export function useZoftwarehubSubCategories({
-  enabled,
-}: {
-  enabled: boolean;
-}): ZoftwarehubTaxonomyQuery {
-  return useQuery<ZoftwarehubTaxonomyOption[], Error>({
-    queryKey: [...zoftwarehubTaxonomyQueryKey, "sub-categories"],
-    queryFn: fetchZoftwarehubSubCategories,
-    enabled,
-    staleTime: dataDictionaryCacheTime,
   });
 }

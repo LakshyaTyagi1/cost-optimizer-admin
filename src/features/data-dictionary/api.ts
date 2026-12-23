@@ -220,23 +220,18 @@ export type DataDictionaryTechStackPage = {
   tools: TechStackTool[];
 };
 
-export type ZoftwarehubTaxonomyOption = {
-  id: string;
-  name: string;
-};
-
-export type TechnologyProductIndustryMapping = {
+export type MasterInventoryIndustryMapping = {
   industryId: string;
-  parentIndustries: ZoftwarehubTaxonomyOption[];
+  industries: string[];
 };
 
-export type TechnologyProductDomainMapping = {
+export type MasterInventoryDomainMapping = {
   industryDomainId: string;
   industryId: string;
-  subCategories: ZoftwarehubTaxonomyOption[];
+  subCategories: string[];
 };
 
-export type TechnologyProductMappingPreview = {
+export type MasterInventoryMappingPreview = {
   featureCount: number;
   productCount: number;
   sampleProducts: Array<{
@@ -247,6 +242,7 @@ export type TechnologyProductMappingPreview = {
     name: string;
     otherFeatures: string[];
   }>;
+  truncated?: boolean;
 };
 
 export type DataDictionaryProcessPage = {
@@ -650,53 +646,53 @@ export async function createDataDictionaryIndustry(payload: { name: string }) {
   return mapIndustry(industry);
 }
 
-export async function fetchZoftwarehubParentIndustries() {
-  const industries = await fetchApi<ApiEntity[]>("/adm/cat/get-parent-industries");
+export async function fetchMasterInventoryClassifications() {
+  const classifications = await fetchApi<{
+    industries: string[];
+    subCategories: string[];
+  }>(`${adminBasePath}/master-inventory/classifications`);
 
-  return mapZoftwarehubTaxonomyOptions(industries);
+  return {
+    industries: mapMasterInventoryNames(classifications.industries),
+    subCategories: mapMasterInventoryNames(classifications.subCategories),
+  };
 }
 
-export async function fetchZoftwarehubSubCategories() {
-  const subCategories = await fetchApi<ApiEntity[]>("/adm/cat/get-subcat-list");
-
-  return mapZoftwarehubTaxonomyOptions(subCategories);
-}
-
-export async function fetchTechnologyProductIndustryMapping(industryId: string) {
-  const mapping = await fetchApi<TechnologyProductIndustryMapping>(
-    `${adminBasePath}/industries/${industryId}/technology-product-mapping`,
+export async function fetchMasterInventoryIndustryMapping(industryId: string) {
+  const mapping = await fetchApi<MasterInventoryIndustryMapping>(
+    `${adminBasePath}/industries/${industryId}/master-inventory-mapping`,
   );
 
   return {
     ...mapping,
-    parentIndustries: mapZoftwarehubTaxonomyOptions(mapping.parentIndustries),
+    industries: mapMasterInventoryNames(mapping.industries),
   };
 }
 
-export async function updateTechnologyProductIndustryMapping(payload: {
+export async function updateMasterInventoryIndustryMapping(payload: {
+  industries: string[];
   industryId: string;
-  parentIndustryIds: string[];
 }) {
-  const mapping = await fetchApi<TechnologyProductIndustryMapping>(
-    `${adminBasePath}/industries/${payload.industryId}/technology-product-mapping`,
+  const mapping = await fetchApi<MasterInventoryIndustryMapping>(
+    `${adminBasePath}/industries/${payload.industryId}/master-inventory-mapping`,
     {
-      body: JSON.stringify({ parentIndustryIds: payload.parentIndustryIds }),
+      body: JSON.stringify({ industries: payload.industries }),
       method: "PUT",
     },
   );
 
   return {
     ...mapping,
-    parentIndustries: mapZoftwarehubTaxonomyOptions(mapping.parentIndustries),
+    industries: mapMasterInventoryNames(mapping.industries),
   };
 }
 
-export async function previewTechnologyProductMapping(payload: {
-  parentIndustryIds: string[];
-  subCategoryIds: string[];
+export async function previewMasterInventoryMapping(payload: {
+  industries: string[];
+  subCategories: string[];
 }) {
-  const preview = await fetchApi<TechnologyProductMappingPreview>(
-    `${adminBasePath}/technology-product-mapping/preview`,
+  const preview = await fetchApi<MasterInventoryMappingPreview>(
+    `${adminBasePath}/master-inventory-mapping/preview`,
     {
       body: JSON.stringify(payload),
       method: "POST",
@@ -717,32 +713,32 @@ export async function previewTechnologyProductMapping(payload: {
   };
 }
 
-export async function fetchTechnologyProductDomainMapping(domainId: string) {
-  const mapping = await fetchApi<TechnologyProductDomainMapping>(
-    `${adminBasePath}/domains/${domainId}/technology-product-mapping`,
+export async function fetchMasterInventoryDomainMapping(domainId: string) {
+  const mapping = await fetchApi<MasterInventoryDomainMapping>(
+    `${adminBasePath}/domains/${domainId}/master-inventory-mapping`,
   );
 
   return {
     ...mapping,
-    subCategories: mapZoftwarehubTaxonomyOptions(mapping.subCategories),
+    subCategories: mapMasterInventoryNames(mapping.subCategories),
   };
 }
 
-export async function updateTechnologyProductDomainMapping(payload: {
+export async function updateMasterInventoryDomainMapping(payload: {
   domainId: string;
-  subCategoryIds: string[];
+  subCategories: string[];
 }) {
-  const mapping = await fetchApi<TechnologyProductDomainMapping>(
-    `${adminBasePath}/domains/${payload.domainId}/technology-product-mapping`,
+  const mapping = await fetchApi<MasterInventoryDomainMapping>(
+    `${adminBasePath}/domains/${payload.domainId}/master-inventory-mapping`,
     {
-      body: JSON.stringify({ subCategoryIds: payload.subCategoryIds }),
+      body: JSON.stringify({ subCategories: payload.subCategories }),
       method: "PUT",
     },
   );
 
   return {
     ...mapping,
-    subCategories: mapZoftwarehubTaxonomyOptions(mapping.subCategories),
+    subCategories: mapMasterInventoryNames(mapping.subCategories),
   };
 }
 
@@ -1182,13 +1178,29 @@ function mapCatalog(catalogPayload: ApiCatalogPayload = {}): DataDictionaryCatal
   };
 }
 
-function mapZoftwarehubTaxonomyOptions(items: Array<ApiEntity | ZoftwarehubTaxonomyOption> = []) {
+function mapMasterInventoryNames(items: Array<string> = []) {
+  const seen = new Set<string>();
+
   return items
-    .map((item) => ({
-      id: getId(item),
-      name: item.name?.trim() || "",
-    }))
-    .filter((item) => Boolean(item.id && item.name));
+    .map((item) =>
+      String(item ?? "")
+        .trim()
+        .replace(/\s+/g, " "),
+    )
+    .filter((name) => {
+      if (!name) {
+        return false;
+      }
+
+      const key = name.toLowerCase();
+
+      if (seen.has(key)) {
+        return false;
+      }
+
+      seen.add(key);
+      return true;
+    });
 }
 
 function flattenDataDictionaryCatalog(payload: ApiDataDictionaryPayload): ApiCatalogPayload {
